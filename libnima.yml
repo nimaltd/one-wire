@@ -8,7 +8,7 @@ name: ow
 version: 2.0.0
 version_header: src/ow_version.h
 description: 1-Wire bus master on any GPIO pin, clocked by a timer interrupt, on the STM32 HAL
-repository: https://github.com/nimaltd/ow
+repository: https://github.com/nimaltd/one-wire
 license: Apache-2.0
 
 # The projects it is installed into: STM32, made by CubeMX.

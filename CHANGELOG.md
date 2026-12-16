@@ -45,7 +45,7 @@ Written anew. The [README](README.md) lists every old call with its new one, und
 ### Fixed
 
 - **A search with three or more devices missed some and reported another one
-  twice** ([issue 2](https://github.com/nimaltd/ow/issues/2)). It forgot which way
+  twice** ([issue 2](https://github.com/nimaltd/one-wire/issues/2)). It forgot which way
   it had gone as soon as it had found a device.
 - With `OW_MAX_DEVICE` at 1, reading the ROM code failed for a device that was fine.
   Its CRC was compared with the wrong byte.

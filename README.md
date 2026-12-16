@@ -1,7 +1,7 @@
 # 🔗 ow
 
-[![CI](https://github.com/nimaltd/ow/actions/workflows/ci.yml/badge.svg)](https://github.com/nimaltd/ow/actions/workflows/ci.yml)
-[![Stars](https://img.shields.io/github/stars/nimaltd/ow?style=social)](https://github.com/nimaltd/ow)
+[![CI](https://github.com/nimaltd/one-wire/actions/workflows/ci.yml/badge.svg)](https://github.com/nimaltd/one-wire/actions/workflows/ci.yml)
+[![Stars](https://img.shields.io/github/stars/nimaltd/one-wire?style=social)](https://github.com/nimaltd/one-wire)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE.md)
 
 A 1-Wire bus master for any GPIO pin, written in C for the STM32 HAL.
@@ -71,20 +71,20 @@ Get it once per machine from [its releases page](https://github.com/nimaltd/libN
 Then, from the root of your STM32 project:
 
 ```bash
-libnima nimaltd/ow
+libnima nimaltd/one-wire
 ```
 
 ow waits and locks through [osal](https://github.com/nimaltd/osal), so libNIMA puts osal in first, and asks for its folder like any library. If another library already brought osal into your project, that copy is kept and nothing is asked.
 
 ### From a downloaded zip
 
-Downloaded this repository with **Code**, **Download ZIP**? Give libNIMA the zip in place of `nimaltd/ow`, with no need to unpack it:
+Downloaded this repository with **Code**, **Download ZIP**? Give libNIMA the zip in place of `nimaltd/one-wire`, with no need to unpack it:
 
 ```bash
-libnima D:/Downloads/ow-main.zip
+libnima D:/Downloads/one-wire-main.zip
 ```
 
-Only the files the library needs are copied into your project, and the zip is left alone. An unpacked folder works the same way. On a machine with no internet, give it the osal zip as well, `libnima D:/Downloads/ow-main.zip D:/Downloads/osal-main.zip`, so it does not try to fetch osal. [libNIMA's README](https://github.com/nimaltd/libNIMA#using-it) has every option, and how to install on a machine with no internet at all.
+Only the files the library needs are copied into your project, and the zip is left alone. An unpacked folder works the same way. On a machine with no internet, give it the osal zip as well, `libnima D:/Downloads/one-wire-main.zip D:/Downloads/osal-main.zip`, so it does not try to fetch osal. [libNIMA's README](https://github.com/nimaltd/libNIMA#using-it) has every option, and how to install on a machine with no internet at all.
 
 ### Updating, and pinning a version
 
@@ -93,7 +93,7 @@ Run the same command again, and the code is replaced. osal is updated only when 
 By default you get the newest code on `main`. To hold a project on one version, add `--ref` with a commit:
 
 ```bash
-libnima nimaltd/ow --ref 6f89c34
+libnima nimaltd/one-wire --ref 6f89c34
 ```
 
 ### Or copy the files in by hand
