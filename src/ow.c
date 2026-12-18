@@ -108,7 +108,7 @@ typedef enum
 static bool     ow_claim(ow_t *handle);
 static ow_err_t ow_start(ow_t *handle, uint32_t budget);
 static bool     ow_running(ow_t *handle, bool waited, ow_err_t *result);
-static ow_err_t ow_finish(ow_t *handle, bool waited);
+static ow_err_t ow_finish(ow_t *handle);
 static void     ow_end(ow_t *handle, ow_err_t result);
 static void     ow_end_after_slot(ow_t *handle, ow_err_t result);
 static void     ow_reset(ow_t *handle);
@@ -317,7 +317,7 @@ ow_err_t ow_xfer(ow_t *handle, const ow_rom_t *rom, uint8_t command, const uint8
 
         if (err == OW_ERR_NONE)
         {
-            err = ow_finish(handle, true);
+            err = ow_finish(handle);
         }
 
         handle->waited = false;
@@ -369,7 +369,7 @@ ow_err_t ow_search(ow_t *handle, uint8_t family, ow_rom_t *roms, size_t max, siz
 
         if (err == OW_ERR_NONE)
         {
-            err = ow_finish(handle, true);
+            err = ow_finish(handle);
         }
 
         handle->waited = false;
@@ -384,8 +384,8 @@ ow_err_t ow_search(ow_t *handle, uint8_t family, ow_rom_t *roms, size_t max, siz
 /**
  * @brief ow_xfer() as a job. Returns at once, and the timer does the rest.
  *
- * Until ow_process() or ow_wait() has said that the job ended, tx and rx must
- * stay where they are.
+ * Until ow_process() has returned something other than OW_ERR_BUSY, tx and rx
+ * must stay where they are.
  *
  * @param[in,out] handle   Handle from ow_init().
  * @param[in]     rom      The device, or NULL for every device on the bus.
@@ -410,7 +410,7 @@ ow_err_t ow_xfer_nb(ow_t *handle, const ow_rom_t *rom, uint8_t command, const ui
     {
         if (handle->htim == NULL)
         {
-            /* ow_wait() reports it too. */
+            /* ow_process() reports it too. */
             handle->result = err;
             break;
         }
@@ -456,8 +456,8 @@ ow_err_t ow_xfer_nb(ow_t *handle, const ow_rom_t *rom, uint8_t command, const ui
 /**
  * @brief ow_search() as a job. Returns at once, and the timer does the rest.
  *
- * Until ow_process() or ow_wait() has said that the job ended, roms and found
- * must stay where they are.
+ * Until ow_process() has returned something other than OW_ERR_BUSY, roms and
+ * found must stay where they are.
  *
  * @param[in,out] handle  Handle from ow_init().
  * @param[in]     family  The only family code to look for, or 0 for every device.
@@ -480,7 +480,7 @@ ow_err_t ow_search_nb(ow_t *handle, uint8_t family, ow_rom_t *roms, size_t max, 
     {
         if (handle->htim == NULL)
         {
-            /* ow_wait() reports it too. */
+            /* ow_process() reports it too. */
             handle->result = err;
             break;
         }
@@ -512,35 +512,23 @@ ow_err_t ow_search_nb(ow_t *handle, uint8_t family, ow_rom_t *roms, size_t max, 
 
 /*****************************************************************************************************/
 /**
- * @brief Say whether the job still runs. Returns at once. Not from an interrupt.
- *
- * Once it returns false the bus is free for the next job, and ow_wait() says
- * how this one ended.
+ * @brief Say how the job goes. Returns at once. Not from an interrupt.
  *
  * @param[in,out] handle  Handle from ow_init().
- * @return true while the job runs, false once it has ended or when none runs.
+ * @return OW_ERR_BUSY while the job runs, then how it ended: OW_ERR_NONE when it worked. Asked
+ *         again, it says the same until the next job.
  */
-bool ow_process(ow_t *handle)
+ow_err_t ow_process(ow_t *handle)
 {
-    ow_err_t result = OW_ERR_NONE;
+    ow_err_t result = OW_ERR_BUSY;
 
     assert_param(handle != NULL);
 
-    return ow_running(handle, false, &result);
-}
+    /* Left at BUSY while the job runs. Once it has ended the bus is free for
+       the next one. */
+    (void)ow_running(handle, false, &result);
 
-/*****************************************************************************************************/
-/**
- * @brief Wait until the job has ended, and say how it ended. Not from an interrupt.
- *
- * @param[in,out] handle  Handle from ow_init().
- * @return How the last job ended: OW_ERR_NONE when it worked.
- */
-ow_err_t ow_wait(ow_t *handle)
-{
-    assert_param(handle != NULL);
-
-    return ow_finish(handle, false);
+    return result;
 }
 
 /*****************************************************************************************************/
@@ -618,7 +606,7 @@ static ow_err_t ow_start(ow_t *handle, uint32_t budget)
 
     if (ow_is_low(handle))
     {
-        /* Shorted, or no pull up. ow_wait() reports it too. */
+        /* Shorted, or no pull up. ow_process() reports it too. */
         err            = OW_ERR_BUS;
         handle->result = err;
         handle->step   = (uint8_t)OW_STEP_IDLE;
@@ -693,18 +681,17 @@ static bool ow_running(ow_t *handle, bool waited, ow_err_t *result)
 
 /*****************************************************************************************************/
 /**
- * @brief Wait until the job has ended.
+ * @brief Wait until the job ow_xfer() or ow_search() started has ended.
  *
  * @param[in,out] handle  Handle from ow_init().
- * @param[in]     waited  true from ow_xfer() and ow_search(), which wait for their own job.
  * @return How it ended.
  */
-static ow_err_t ow_finish(ow_t *handle, bool waited)
+static ow_err_t ow_finish(ow_t *handle)
 {
     ow_err_t result = OW_ERR_NONE;
 
     /* The timer does the work. With an RTOS the other threads run meanwhile. */
-    while (ow_running(handle, waited, &result))
+    while (ow_running(handle, true, &result))
     {
         osal_pause();
     }

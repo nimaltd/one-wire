@@ -46,7 +46,7 @@
 #define CONVERT             0x44U
 
 /* Every call that takes a pointer, each tried with a NULL. */
-#define NULL_CALLS          18
+#define NULL_CALLS          17
 
 /*
  * ****************************************************************************************************
@@ -190,7 +190,21 @@ void tearDown(void)
     TEST_ASSERT_EQUAL_MESSAGE(0, locked, "the mutex was left locked");
     TEST_ASSERT_EQUAL_MESSAGE(0U, __get_PRIMASK(), "the interrupts were left off");
     TEST_ASSERT_FALSE_MESSAGE(bus_line_low(), "the line was left low");
-    TEST_ASSERT_FALSE_MESSAGE(ow_process(&ow), "a job was left running");
+    TEST_ASSERT_NOT_EQUAL_MESSAGE(OW_ERR_BUSY, ow_process(&ow), "a job was left running");
+}
+
+/* What a caller with nothing else to do writes: ask until the job has ended. */
+static ow_err_t finish_job(void)
+{
+    ow_err_t err = ow_process(&ow);
+
+    while (err == OW_ERR_BUSY)
+    {
+        osal_pause();
+        err = ow_process(&ow);
+    }
+
+    return err;
 }
 
 /* The ROM code of a device, in ow's form. */
@@ -441,7 +455,7 @@ static void test_how_long_a_job_takes(void)
     /* 0xCC and 0x44 hold six ones and ten zeros. */
     TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_xfer_nb(&ow, NULL, CONVERT, NULL, 0U, NULL, 0U));
 
-    while (ow_process(&ow))
+    while (ow_process(&ow) == OW_ERR_BUSY)
     {
         bus_run_ns(1000U);
     }
@@ -858,7 +872,7 @@ static void test_shorted_during_the_reset_is_not_a_device(void)
     TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_xfer_nb(&ow, NULL, CONVERT, NULL, 0U, NULL, 0U));
     bus_run_ns(US(300));
     bus.shorted = true;
-    TEST_ASSERT_EQUAL(OW_ERR_BUS, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_BUS, finish_job());
 }
 
 static void short_at_slot(uint32_t slot)
@@ -997,12 +1011,12 @@ static void test_a_handle_that_is_not_set_up(void)
     TEST_ASSERT_EQUAL(OW_ERR_INVALID, ow_search(&ow, 0U, roms, BUS_MAX_DEVICES, &found));
     TEST_ASSERT_EQUAL(0, locks);
 
-    /* The wait after a refused start says the same. */
+    /* ow_process() after a refused start says the same. */
     TEST_ASSERT_EQUAL(OW_ERR_INVALID, ow_xfer_nb(&ow, NULL, CONVERT, NULL, 0U, NULL, 0U));
-    TEST_ASSERT_EQUAL(OW_ERR_INVALID, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_INVALID, finish_job());
     ow.result = OW_ERR_NONE;
     TEST_ASSERT_EQUAL(OW_ERR_INVALID, ow_search_nb(&ow, 0U, roms, BUS_MAX_DEVICES, &found));
-    TEST_ASSERT_EQUAL(OW_ERR_INVALID, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_INVALID, finish_job());
 }
 
 /*
@@ -1023,7 +1037,7 @@ static void test_nb_returns_at_once_and_the_timer_does_the_rest(void)
     TEST_ASSERT_LESS_THAN_UINT64(US(5), bus.now_ns - start);
     TEST_ASSERT_EQUAL(0, locks);
 
-    while (ow_process(&ow))
+    while (ow_process(&ow) == OW_ERR_BUSY)
     {
         bus_run_ns(US(100));
         rounds++;
@@ -1035,31 +1049,28 @@ static void test_nb_returns_at_once_and_the_timer_does_the_rest(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(bus.device[0].memory, rx, sizeof(rx));
 
     /* And it stays ended, and says how as often as it is asked. */
-    TEST_ASSERT_FALSE(ow_process(&ow));
-    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_wait(&ow));
-    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_process(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_process(&ow));
     TEST_ASSERT_EQUAL(0, pauses);
 }
 
-static void test_wait_reports_how_a_job_ended(void)
+static void test_process_reports_how_a_job_ended(void)
 {
     TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_xfer_nb(&ow, NULL, CONVERT, NULL, 0U, NULL, 0U));
-    TEST_ASSERT_EQUAL(OW_ERR_NO_DEVICE, ow_wait(&ow));
-    TEST_ASSERT_GREATER_THAN(0, pauses);
+    TEST_ASSERT_EQUAL(OW_ERR_BUSY, ow_process(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NO_DEVICE, finish_job());
 
-    /* By way of ow_process() too. */
+    /* Asked once, long after it ended. */
     TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_search_nb(&ow, 0U, roms, BUS_MAX_DEVICES, &found));
     bus_run_ns(MS(3));
-    TEST_ASSERT_FALSE(ow_process(&ow));
-    TEST_ASSERT_EQUAL(OW_ERR_NO_DEVICE, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NO_DEVICE, ow_process(&ow));
 
     /* One refused at once as well. */
     bus.shorted = true;
     bus_run_ns(US(1));
     ow.result = OW_ERR_NONE;
     TEST_ASSERT_EQUAL(OW_ERR_BUS, ow_xfer_nb(&ow, NULL, CONVERT, NULL, 0U, NULL, 0U));
-    TEST_ASSERT_FALSE(ow_process(&ow));
-    TEST_ASSERT_EQUAL(OW_ERR_BUS, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_BUS, ow_process(&ow));
 }
 
 static void test_search_nb(void)
@@ -1070,8 +1081,8 @@ static void test_search_nb(void)
 
     TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_search_nb(&ow, 0U, roms, BUS_MAX_DEVICES, &found));
     TEST_ASSERT_EQUAL(0U, found);
-    TEST_ASSERT_TRUE(ow_process(&ow));
-    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_BUSY, ow_process(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, finish_job());
     assert_all_found(0U);
 }
 
@@ -1091,7 +1102,7 @@ static void test_a_call_during_a_job_is_refused_and_leaves_it_alone(void)
     TEST_ASSERT_EQUAL(OW_ERR_BUSY, ow_search(&ow, 0U, roms, BUS_MAX_DEVICES, &found));
     TEST_ASSERT_EQUAL(99U, found);
 
-    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, finish_job());
     TEST_ASSERT_EQUAL_HEX8_ARRAY(bus.device[0].memory, rx, sizeof(rx));
     TEST_ASSERT_EQUAL_HEX8(0x77U, rx2[0]);
     TEST_ASSERT_EQUAL(1U, bus.resets);
@@ -1106,7 +1117,7 @@ static void test_a_job_holds_the_bus_until_it_is_asked_about(void)
     TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_xfer_nb(&ow, NULL, BUS_READ_MEMORY, NULL, 0U, rx, sizeof(rx)));
     bus_run_ns(MS(20));
     TEST_ASSERT_EQUAL(OW_ERR_BUSY, ow_xfer_nb(&ow, NULL, CONVERT, NULL, 0U, NULL, 0U));
-    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, finish_job());
     TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_xfer(&ow, NULL, CONVERT, NULL, 0U, NULL, 0U));
 }
 
@@ -1143,14 +1154,14 @@ static void end_then_start_at_once(ow_err_t expected)
 
     /* Asked every 200 ns, so the next job starts the moment this one ends. What
        got in the way lets go after 50 us. */
-    while (ow_process(&ow))
+    while (ow_process(&ow) == OW_ERR_BUSY)
     {
         bus_run_ns(200U);
         held       += bus.shorted ? 1U : 0U;
         bus.shorted = bus.shorted && (held < 250U);
     }
 
-    TEST_ASSERT_EQUAL(expected, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(expected, finish_job());
     bus.every_slot = NULL;
     TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_search(&ow, 0U, roms, BUS_MAX_DEVICES, &found));
     assert_all_found(0U);
@@ -1193,13 +1204,13 @@ static void test_irq_with_no_job_does_nothing(void)
     ow_irq(&ow);
     bus_run_ns(MS(2));
     TEST_ASSERT_EQUAL(0U, bus.resets);
-    TEST_ASSERT_FALSE(ow_process(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_process(&ow));
 
     /* After one has ended, but before it was asked about. */
     TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_xfer_nb(&ow, NULL, CONVERT, NULL, 0U, NULL, 0U));
     bus_run_ns(MS(10));
     ow_irq(&ow);
-    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, finish_job());
     TEST_ASSERT_EQUAL(1U, bus.resets);
 }
 
@@ -1229,7 +1240,7 @@ static void test_the_mutex_is_held_for_the_whole_call(void)
 static void other_thread_polls(void)
 {
     /* The loop of a thread that runs jobs of its own on the same bus. */
-    if (!ow_process(&ow))
+    if (ow_process(&ow) != OW_ERR_BUSY)
     {
         hook_result = ow_xfer_nb(&ow, NULL, CONVERT, NULL, 0U, NULL, 0U);
     }
@@ -1253,7 +1264,7 @@ static void test_another_thread_that_polls_does_not_take_the_result(void)
     at_pause = NULL;
     other_thread_polls();
     TEST_ASSERT_EQUAL(OW_ERR_NONE, hook_result);
-    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, finish_job());
 }
 
 static void other_thread_starts(void)
@@ -1286,7 +1297,7 @@ static void test_two_threads_that_start_at_once(void)
 
     TEST_ASSERT_EQUAL(OW_ERR_BUSY, ow_xfer_nb(&ow, NULL, CONVERT, NULL, 0U, rx, sizeof(rx)));
     TEST_ASSERT_EQUAL(OW_ERR_NONE, hook_result);
-    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, finish_job());
     TEST_ASSERT_EQUAL_HEX8_ARRAY(bus.device[0].memory, hook_rx, sizeof(hook_rx));
     TEST_ASSERT_EQUAL_HEX8(0x77U, rx[0]);
 }
@@ -1335,7 +1346,7 @@ static void test_losing_the_cpu_after_the_clock_was_read(void)
 
 static void other_thread_asks_now(void)
 {
-    hook_result = ow_process(&ow) ? OW_ERR_BUSY : OW_ERR_NONE;
+    hook_result = ow_process(&ow);
 }
 
 static void other_thread_asks_next(void)
@@ -1356,7 +1367,7 @@ static void test_asking_while_another_thread_starts(void)
     bus.before_mask = other_thread_asks_next;
     TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_xfer_nb(&ow, NULL, BUS_READ_MEMORY, NULL, 0U, rx, sizeof(rx)));
     TEST_ASSERT_EQUAL(OW_ERR_BUSY, hook_result);
-    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, finish_job());
     TEST_ASSERT_EQUAL_HEX8_ARRAY(bus.device[0].memory, rx, sizeof(rx));
 }
 
@@ -1373,8 +1384,8 @@ static void test_a_job_that_starts_while_this_thread_asks(void)
     (void)bus_add(DS18B20, 1U);
     bus.before_mask = other_thread_starts_later;
 
-    TEST_ASSERT_TRUE(ow_process(&ow));
-    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_BUSY, ow_process(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, finish_job());
     TEST_ASSERT_EQUAL_HEX8_ARRAY(bus.device[0].memory, hook_rx, sizeof(hook_rx));
 }
 
@@ -1399,7 +1410,7 @@ static void test_a_job_that_ends_just_before_it_is_given_up(void)
     bus_run_ns(MS(100));
     bus.before_mask = let_it_end;
 
-    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, finish_job());
     TEST_ASSERT_EQUAL_HEX8_ARRAY(bus.device[0].memory, rx, sizeof(rx));
 }
 
@@ -1467,7 +1478,7 @@ static void test_init_with_the_interrupts_off(void)
     TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_search_nb(&ow, 0U, roms, BUS_MAX_DEVICES, &found));
     __set_PRIMASK(0U);
     bus.masked_max_ns = 0U;
-    TEST_ASSERT_EQUAL(OW_ERR_NONE, ow_wait(&ow));
+    TEST_ASSERT_EQUAL(OW_ERR_NONE, finish_job());
     assert_all_found(0U);
 }
 
@@ -1543,7 +1554,6 @@ static void call_with_null(int which)
         case 14: (void)ow_search_nb(&ow, 0U, roms, 1U, NULL);               break;
         case 15: (void)ow_search_nb(&ow, 0U, roms, 0U, &found);             break;
         case 16: (void)ow_process(NULL);                                    break;
-        case 17: (void)ow_wait(NULL);                                       break;
         default: TEST_FAIL_MESSAGE("no such call");                         break;
     }
 }
@@ -1632,7 +1642,7 @@ int main(void)
     RUN_TEST(test_a_handle_that_is_not_set_up);
 
     RUN_TEST(test_nb_returns_at_once_and_the_timer_does_the_rest);
-    RUN_TEST(test_wait_reports_how_a_job_ended);
+    RUN_TEST(test_process_reports_how_a_job_ended);
     RUN_TEST(test_search_nb);
     RUN_TEST(test_a_call_during_a_job_is_refused_and_leaves_it_alone);
     RUN_TEST(test_a_job_holds_the_bus_until_it_is_asked_about);

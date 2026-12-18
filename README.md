@@ -18,8 +18,8 @@ Find the devices on the bus, then send them commands and read their answers, eac
 - `ow_xfer()` sends a command to one device or to all of them, with as many bytes
   to write and to read as you like, straight from and into your own buffers
 - Blocking or not, per call. `ow_xfer()` and `ow_search()` return once done.
-  `ow_xfer_nb()` and `ow_search_nb()` return at once, and `ow_process()` tells you
-  when the job has ended
+  `ow_xfer_nb()` and `ow_search_nb()` return at once, and `ow_process()` says
+  `OW_ERR_BUSY` until the job has ended, then how it ended
 - No configuration file. There is nothing to set: no limits, no modes, no timings
 - A shorted line, a device that is missing, a damaged code and a timer that does
   not run each have their own error, and every call ends in time
@@ -252,8 +252,7 @@ A device keeps its code for life, so a product with a fixed set of sensors can s
 
 A bit takes 70 microseconds, so reading a DS18B20 takes 13 ms, and a search 16 ms for each device. `ow_xfer()` and `ow_search()` return once that is done. With an RTOS your other threads run meanwhile. Without one, a main loop that must keep running wants the `_nb` calls. They take the same arguments, start the job and return at once, and the timer interrupt does the rest:
 
-- `ow_process()` returns at once: `true` while the job runs, `false` once it has ended
-- `ow_wait()` waits until it has ended, and returns how it ended. Called once `ow_process()` has said `false`, it returns at once
+- `ow_process()` returns at once: `OW_ERR_BUSY` while the job runs, then how it ended. Asked again, it says the same until the next job
 
 ```c
 case STATE_READ:
@@ -264,18 +263,20 @@ case STATE_READ:
     break;
 
 case STATE_READING:
-    if (!ow_process(&bus))
+    err = ow_process(&bus);
+
+    if (err != OW_ERR_BUSY)
     {
-        state = (ow_wait(&bus) == OW_ERR_NONE) ? STATE_READY : STATE_FAILED;
+        state = (err == OW_ERR_NONE) ? STATE_READY : STATE_FAILED;
     }
     break;
 ```
 
-The job needs nobody's help to go on: come back after 100 ms and it ended long ago. Until `ow_process()` or `ow_wait()` has said so, the buffers must stay where they are, so do not use a local array of a function that returns. Any other call on that bus gets `OW_ERR_BUSY` and leaves the job alone.
+The job needs nobody's help to go on: come back after 100 ms and it ended long ago. Until `ow_process()` has said so, the buffers must stay where they are, so do not use a local array of a function that returns. Any other call on that bus gets `OW_ERR_BUSY` and leaves the job alone.
 
-`OW_ERR_BUSY` from a `_nb` call has to be looked at there and then, as above. It means that the job on the bus is somebody else's, the one of another device for example, and nothing of yours was started. `ow_process()` and `ow_wait()` would tell you how that other job ended, and your buffer would hold what it held before. So stay where you are and try again.
+`OW_ERR_BUSY` from a `_nb` call has to be looked at there and then, as above. It means that the job on the bus is somebody else's, the one of another device for example, and nothing of yours was started. `ow_process()` would tell you how that other job ended, and your buffer would hold what it held before. So stay where you are and try again.
 
-Any other error can wait: `ow_wait()` also reports a `_nb` call that was refused for a shorted line, so checking there is enough.
+Any other error can wait: `ow_process()` also reports a `_nb` call that was refused for a shorted line, so checking there is enough.
 
 ### Two pins, for an isolated bus
 
@@ -305,7 +306,7 @@ Set `OSAL_RTOS` in your `osal_config.h`:
 
 Start the RTOS first. With one set, call every function but `ow_irq()` from a thread, `ow_init()` included, and never from `main()` before the kernel starts.
 
-A job started with a `_nb` call belongs to the thread that started it, so ask `ow_process()` and `ow_wait()` from there. A call from another thread while the job runs gets `OW_ERR_BUSY` at once, rather than waiting. Keep the `_nb` calls of one bus to one thread.
+A job started with a `_nb` call belongs to the thread that started it, so ask `ow_process()` from there. A call from another thread while the job runs gets `OW_ERR_BUSY` at once, rather than waiting. Keep the `_nb` calls of one bus to one thread.
 
 ---
 
@@ -330,8 +331,7 @@ The timer interrupt runs once or twice for each bit. Reading a DS18B20 is 212 in
 | `ow_err_t ow_search(ow_t *handle, uint8_t family, ow_rom_t *roms, size_t max, size_t *found)` | Find the devices on the bus |
 | `ow_err_t ow_xfer_nb(...)` | `ow_xfer()` as a job: start it and return at once |
 | `ow_err_t ow_search_nb(...)` | `ow_search()` as a job: start it and return at once |
-| `bool ow_process(ow_t *handle)` | `true` while the job runs. Returns at once |
-| `ow_err_t ow_wait(ow_t *handle)` | Wait until the job has ended, and return how it ended |
+| `ow_err_t ow_process(ow_t *handle)` | `OW_ERR_BUSY` while the job runs, then how it ended. Returns at once |
 | `uint8_t ow_crc8(const uint8_t *data, size_t len)` | The CRC of 1-Wire. 0 over data and its CRC byte |
 
 | Error | Means |
@@ -390,8 +390,8 @@ The bus works the same way, on a timer interrupt, but the calls are new:
 | `ow_xfer(&h, command, tx, tx_len, rx_len)` | `ow_xfer_nb(&h, NULL, command, tx, tx_len, rx, rx_len)` |
 | `ow_xfer_by_id(&h, 0, command, ...)` | `ow_xfer_nb(&h, &roms[0], command, ...)` |
 | `ow_read_resp(&h, data, len)` | Gone. The bytes are in your `rx` |
-| `ow_is_busy(&h)` | `ow_process(&h)` |
-| `ow_last_error(&h)` | `ow_wait(&h)`, which returns at once when no job runs |
+| `ow_is_busy(&h)` | `ow_process(&h) == OW_ERR_BUSY` |
+| `ow_last_error(&h)` | `ow_process(&h)`, once it is not `OW_ERR_BUSY` |
 | `ow_crc(data, len)` | `ow_crc8(data, len)` |
 | `done_cb` | Gone. Ask `ow_process()` |
 | `OW_ERR_RESET`, `OW_ERR_ROM_ID`, `OW_ERR_LEN` | `OW_ERR_NO_DEVICE`, `OW_ERR_CRC`, and no length is too long |
@@ -414,7 +414,7 @@ Version 1 missed devices on a bus with three or more, and reported another one t
 
 **The data's CRC is wrong now and then.** Long cables and a pull up that is too weak for them are the usual reason. Try 2.2k, and a capacitor of 100 nF at the device's supply. Then look for an interrupt of your own that runs long.
 
-**`OW_ERR_BUSY`.** A job started with a `_nb` call has not been asked about since it ended. Call `ow_wait()`, or `ow_process()` until it says `false`, before the next call.
+**`OW_ERR_BUSY`.** A job started with a `_nb` call has not been asked about since it ended. Call `ow_process()` until it no longer says `OW_ERR_BUSY`, before the next call.
 
 ---
 

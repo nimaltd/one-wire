@@ -17,7 +17,7 @@ Written anew. The [README](README.md) lists every old call with its new one, und
   size, and the times are right for every device as they are.
 - `ow_xfer()` and `ow_search()` return once done. `ow_xfer_nb()` and
   `ow_search_nb()` start a job and return at once, as everything did in version 1,
-  and `ow_process()` and `ow_wait()` say when it ended and how.
+  and `ow_process()` says `OW_ERR_BUSY` until it has ended, then how.
 - A device is named by its ROM code rather than by its place in a list, and `NULL`
   means every device.
 - Two pins for an isolated bus are a call, `ow_init_dual()`, and no longer a
