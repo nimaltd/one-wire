@@ -27,7 +27,7 @@ target_link_libraries(test_ow PRIVATE ow unity)
 target_include_directories(test_ow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub)
 
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    set(OW_WARNINGS -Wall -Wextra -Wpedantic -Werror -Wundef)
+    set(OW_WARNINGS -Wall -Wextra -Wpedantic -Werror -Wundef -Wformat -Wformat-security)
     target_compile_options(ow PRIVATE ${OW_WARNINGS})
     target_compile_options(test_ow PRIVATE ${OW_WARNINGS})
 endif()
