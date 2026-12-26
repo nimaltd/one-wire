@@ -93,7 +93,7 @@ Run the same command again, and the code is replaced. osal is updated only when 
 By default you get the newest code on `main`. To hold a project on one version, add `--ref` with a commit:
 
 ```bash
-libnima nimaltd/one-wire --ref 6f89c34
+libnima nimaltd/one-wire --ref da72eff
 ```
 
 ### Or copy the files in by hand
