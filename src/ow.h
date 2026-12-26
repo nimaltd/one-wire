@@ -87,7 +87,7 @@ typedef struct
 
 /*****************************************************************************************************/
 /**
- * @brief One 1-Wire bus. Declare one per bus and hand it to ow_init().
+ * @brief What the library keeps for itself. Not yours to read or to change.
  */
 typedef struct
 {
@@ -99,14 +99,12 @@ typedef struct
     uint32_t          rx_mask;   /**< The pin's bit in IDR.                                      */
     uint32_t          rx_low;    /**< What that bit reads while the line is low.                 */
     osal_mutex_t      mutex;     /**< Lets one thread use the bus at a time.                     */
-
     uint32_t          start;     /**< HAL_GetTick() when the job started.                        */
     uint32_t          budget;    /**< Milliseconds it may take.                                  */
     __IO uint8_t      step;      /**< What the next timer interrupt does.                        */
     bool              waited;    /**< The job is one that ow_xfer() or ow_search() waits for.    */
     bool              present;   /**< Whether a device answered the reset.                       */
     ow_err_t          result;    /**< How the last job ended.                                    */
-
     uint8_t           head[10];  /**< ROM command, ROM code and function command.                */
     uint8_t           head_len;  /**< Bytes of it to send.                                       */
     uint8_t           head_at;   /**< Bytes of it sent.                                          */
@@ -116,7 +114,6 @@ typedef struct
     uint8_t           *rx;       /**< Where the bytes read go.                                   */
     size_t            tx_left;   /**< Bytes of tx to go.                                         */
     size_t            rx_left;   /**< Bytes of rx to go.                                         */
-
     ow_rom_t          *roms;     /**< Where a search puts what it finds, NULL in a transfer.     */
     size_t            *found;    /**< How many it has found.                                     */
     size_t            max;       /**< How many fit.                                              */
@@ -124,6 +121,16 @@ typedef struct
     uint8_t           phase;     /**< Which of a search's three slots per bit comes next.        */
     uint8_t           fork;      /**< Bit, from 1, where this pass takes the other branch.       */
     uint8_t           next_fork; /**< Last bit of this pass with a branch not taken yet.         */
+
+} ow_priv_t;
+
+/*****************************************************************************************************/
+/**
+ * @brief One 1-Wire bus. Declare one per bus and hand it to ow_init().
+ */
+typedef struct
+{
+    ow_priv_t priv; /**< The library's own. */
 
 } ow_t;
 

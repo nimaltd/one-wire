@@ -167,24 +167,24 @@ ow_err_t ow_init_dual(ow_t *handle, TIM_HandleTypeDef *htim, const ow_pin_t *tx,
     assert_param((rx != NULL) && (rx->port != NULL));
 
     /* No timer marks the handle as not set up, and every call refuses it. */
-    handle->htim   = NULL;
-    handle->step   = (uint8_t)OW_STEP_IDLE;
-    handle->waited = false;
-    handle->result = OW_ERR_NONE;
+    handle->priv.htim   = NULL;
+    handle->priv.step   = (uint8_t)OW_STEP_IDLE;
+    handle->priv.waited = false;
+    handle->priv.result = OW_ERR_NONE;
 
     /* The low half of BSRR sets a pin and the high half clears it. Worked out
        once, here, so a slot only has to write or compare a word. */
-    handle->tx_port = tx->port;
-    handle->tx_low  = tx->inverted ? (uint32_t)tx->pin : ((uint32_t)tx->pin << 16U);
-    handle->tx_high = tx->inverted ? ((uint32_t)tx->pin << 16U) : (uint32_t)tx->pin;
-    handle->rx_port = rx->port;
-    handle->rx_mask = (uint32_t)rx->pin;
-    handle->rx_low  = rx->inverted ? (uint32_t)rx->pin : 0U;
+    handle->priv.tx_port = tx->port;
+    handle->priv.tx_low  = tx->inverted ? (uint32_t)tx->pin : ((uint32_t)tx->pin << 16U);
+    handle->priv.tx_high = tx->inverted ? ((uint32_t)tx->pin << 16U) : (uint32_t)tx->pin;
+    handle->priv.rx_port = rx->port;
+    handle->priv.rx_mask = (uint32_t)rx->pin;
+    handle->priv.rx_low  = rx->inverted ? (uint32_t)rx->pin : 0U;
 
-    if (osal_mutex_create(&handle->mutex) == OSAL_ERR_NONE)
+    if (osal_mutex_create(&handle->priv.mutex) == OSAL_ERR_NONE)
     {
-        handle->htim = htim;
-        err          = OW_ERR_NONE;
+        handle->priv.htim = htim;
+        err               = OW_ERR_NONE;
 
         /* One pulse mode: the timer counts one time and stops, so an interrupt
            that comes late finds it waiting and never a second time run out.
@@ -196,7 +196,7 @@ ow_err_t ow_init_dual(ow_t *handle, TIM_HandleTypeDef *htim, const ow_pin_t *tx,
         /* Let the line go. A pin that CubeMX started low was one long reset, and
            the devices answer it now, for up to 300 us. The first job would run
            into that, so it waits here until they are through. */
-        handle->tx_port->BSRR = handle->tx_high;
+        handle->priv.tx_port->BSRR = handle->priv.tx_high;
         ow_arm(handle, OW_RESET_US);
         ow_until(handle, OW_RESET_US);
 
@@ -217,30 +217,30 @@ void ow_irq(ow_t *handle)
 {
     assert_param(handle != NULL);
 
-    switch ((ow_step_t)handle->step)
+    switch ((ow_step_t)handle->priv.step)
     {
         case OW_STEP_RELEASE:
-            handle->tx_port->BSRR = handle->tx_high;
-            handle->step          = (uint8_t)OW_STEP_PRESENCE;
+            handle->priv.tx_port->BSRR = handle->priv.tx_high;
+            handle->priv.step          = (uint8_t)OW_STEP_PRESENCE;
             ow_arm(handle, OW_PRESENCE_US);
             break;
 
         case OW_STEP_PRESENCE:
-            handle->present = ow_is_low(handle);
-            handle->step    = (uint8_t)OW_STEP_PRESENCE2;
+            handle->priv.present = ow_is_low(handle);
+            handle->priv.step    = (uint8_t)OW_STEP_PRESENCE2;
             ow_arm(handle, OW_PRESENCE_US);
             break;
 
         case OW_STEP_PRESENCE2:
-            handle->present = handle->present || ow_is_low(handle);
-            handle->step    = (uint8_t)OW_STEP_RESET_END;
+            handle->priv.present = handle->priv.present || ow_is_low(handle);
+            handle->priv.step    = (uint8_t)OW_STEP_RESET_END;
             ow_arm(handle, OW_RESET_END_US);
             break;
 
         case OW_STEP_RESET_END:
             /* A shorted line looks like an answer here. The first 1 of the ROM
                command finds that out. */
-            if (handle->present)
+            if (handle->priv.present)
             {
                 ow_next_slot(handle);
             }
@@ -251,8 +251,8 @@ void ow_irq(ow_t *handle)
             break;
 
         case OW_STEP_WRITE_0:
-            handle->tx_port->BSRR = handle->tx_high;
-            handle->step          = (uint8_t)OW_STEP_SLOT;
+            handle->priv.tx_port->BSRR = handle->priv.tx_high;
+            handle->priv.step          = (uint8_t)OW_STEP_SLOT;
             ow_arm(handle, OW_RECOVERY_US);
             break;
 
@@ -261,7 +261,7 @@ void ow_irq(ow_t *handle)
             break;
 
         case OW_STEP_END:
-            ow_end(handle, handle->result);
+            ow_end(handle, handle->priv.result);
             break;
 
         case OW_STEP_IDLE:
@@ -296,14 +296,14 @@ ow_err_t ow_xfer(ow_t *handle, const ow_rom_t *rom, uint8_t command, const uint8
     /* Runs once. A check that fails breaks out to the one return at the end. */
     do
     {
-        if (handle->htim == NULL)
+        if (handle->priv.htim == NULL)
         {
             break;
         }
 
         /* For ever is safe: whoever has the bus gives it back within the time
            its own job may take. */
-        if (osal_mutex_lock(&handle->mutex, HAL_MAX_DELAY) != OSAL_ERR_NONE)
+        if (osal_mutex_lock(&handle->priv.mutex, HAL_MAX_DELAY) != OSAL_ERR_NONE)
         {
             err = OW_ERR_MUTEX;
             break;
@@ -312,16 +312,16 @@ ow_err_t ow_xfer(ow_t *handle, const ow_rom_t *rom, uint8_t command, const uint8
         /* Held until the result is read, and the result is kept for this call:
            another thread may ask ow_process() meanwhile. A call refused as busy
            started nothing, so there is nothing to wait for. */
-        handle->waited = true;
-        err            = ow_xfer_nb(handle, rom, command, tx, tx_len, rx, rx_len);
+        handle->priv.waited = true;
+        err                 = ow_xfer_nb(handle, rom, command, tx, tx_len, rx, rx_len);
 
         if (err == OW_ERR_NONE)
         {
             err = ow_finish(handle);
         }
 
-        handle->waited = false;
-        osal_mutex_unlock(&handle->mutex);
+        handle->priv.waited = false;
+        osal_mutex_unlock(&handle->priv.mutex);
     }
     while (false);
 
@@ -348,14 +348,14 @@ ow_err_t ow_search(ow_t *handle, uint8_t family, ow_rom_t *roms, size_t max, siz
     /* Runs once. A check that fails breaks out to the one return at the end. */
     do
     {
-        if (handle->htim == NULL)
+        if (handle->priv.htim == NULL)
         {
             break;
         }
 
         /* For ever is safe: whoever has the bus gives it back within the time
            its own job may take. */
-        if (osal_mutex_lock(&handle->mutex, HAL_MAX_DELAY) != OSAL_ERR_NONE)
+        if (osal_mutex_lock(&handle->priv.mutex, HAL_MAX_DELAY) != OSAL_ERR_NONE)
         {
             err = OW_ERR_MUTEX;
             break;
@@ -364,16 +364,16 @@ ow_err_t ow_search(ow_t *handle, uint8_t family, ow_rom_t *roms, size_t max, siz
         /* Held until the result is read, and the result is kept for this call:
            another thread may ask ow_process() meanwhile. A call refused as busy
            started nothing, so there is nothing to wait for. */
-        handle->waited = true;
-        err            = ow_search_nb(handle, family, roms, max, found);
+        handle->priv.waited = true;
+        err                 = ow_search_nb(handle, family, roms, max, found);
 
         if (err == OW_ERR_NONE)
         {
             err = ow_finish(handle);
         }
 
-        handle->waited = false;
-        osal_mutex_unlock(&handle->mutex);
+        handle->priv.waited = false;
+        osal_mutex_unlock(&handle->priv.mutex);
     }
     while (false);
 
@@ -408,10 +408,10 @@ ow_err_t ow_xfer_nb(ow_t *handle, const ow_rom_t *rom, uint8_t command, const ui
     /* Runs once. A check that fails breaks out to the one return at the end. */
     do
     {
-        if (handle->htim == NULL)
+        if (handle->priv.htim == NULL)
         {
             /* ow_process() reports it too. */
-            handle->result = err;
+            handle->priv.result = err;
             break;
         }
 
@@ -425,27 +425,28 @@ ow_err_t ow_xfer_nb(ow_t *handle, const ow_rom_t *rom, uint8_t command, const ui
            the job or gives the bus back. */
         if (rom != NULL)
         {
-            handle->head[0] = OW_MATCH_ROM;
-            (void)memcpy(&handle->head[1], rom, sizeof(*rom));
-            handle->head_len = 1U + (uint8_t)sizeof(*rom);
+            handle->priv.head[0] = OW_MATCH_ROM;
+            (void)memcpy(&handle->priv.head[1], rom, sizeof(*rom));
+            handle->priv.head_len = 1U + (uint8_t)sizeof(*rom);
         }
         else
         {
-            handle->head[0]  = OW_SKIP_ROM;
-            handle->head_len = 1U;
+            handle->priv.head[0]  = OW_SKIP_ROM;
+            handle->priv.head_len = 1U;
         }
 
-        handle->head[handle->head_len] = command;
-        handle->head_len++;
+        handle->priv.head[handle->priv.head_len] = command;
+        handle->priv.head_len++;
 
-        handle->tx      = tx;
-        handle->tx_left = tx_len;
-        handle->rx      = rx;
-        handle->rx_left = rx_len;
-        handle->roms    = NULL;
+        handle->priv.tx      = tx;
+        handle->priv.tx_left = tx_len;
+        handle->priv.rx      = rx;
+        handle->priv.rx_left = rx_len;
+        handle->priv.roms    = NULL;
 
-        err = ow_start(handle, OW_BUDGET_MS + (OW_BUDGET_BYTE_MS *
-                                               (uint32_t)(sizeof(handle->head) + tx_len + rx_len)));
+        err = ow_start(handle, OW_BUDGET_MS +
+                               (OW_BUDGET_BYTE_MS *
+                                (uint32_t)(sizeof(handle->priv.head) + tx_len + rx_len)));
     }
     while (false);
 
@@ -478,10 +479,10 @@ ow_err_t ow_search_nb(ow_t *handle, uint8_t family, ow_rom_t *roms, size_t max, 
     /* Runs once. A check that fails breaks out to the one return at the end. */
     do
     {
-        if (handle->htim == NULL)
+        if (handle->priv.htim == NULL)
         {
             /* ow_process() reports it too. */
-            handle->result = err;
+            handle->priv.result = err;
             break;
         }
 
@@ -493,15 +494,15 @@ ow_err_t ow_search_nb(ow_t *handle, uint8_t family, ow_rom_t *roms, size_t max, 
 
         /* No break from here on: the bus is taken, and ow_start() either starts
            the job or gives the bus back. */
-        *found            = 0U;
-        handle->head[0]   = OW_SEARCH_ROM;
-        handle->head_len  = 1U;
-        handle->roms      = roms;
-        handle->found     = found;
-        handle->max       = max;
-        handle->family    = family;
-        handle->fork      = 0U;
-        handle->next_fork = 0U;
+        *found                 = 0U;
+        handle->priv.head[0]   = OW_SEARCH_ROM;
+        handle->priv.head_len  = 1U;
+        handle->priv.roms      = roms;
+        handle->priv.found     = found;
+        handle->priv.max       = max;
+        handle->priv.family    = family;
+        handle->priv.fork      = 0U;
+        handle->priv.next_fork = 0U;
 
         err = ow_start(handle, OW_BUDGET_MS + (OW_BUDGET_PASS_MS * (uint32_t)max));
     }
@@ -581,10 +582,10 @@ static bool ow_claim(ow_t *handle)
     /* Two threads may ask at once, and only one may get it. */
     __disable_irq();
 
-    if (handle->step == (uint8_t)OW_STEP_IDLE)
+    if (handle->priv.step == (uint8_t)OW_STEP_IDLE)
     {
-        handle->step = (uint8_t)OW_STEP_CLAIMED;
-        claimed      = true;
+        handle->priv.step = (uint8_t)OW_STEP_CLAIMED;
+        claimed           = true;
     }
 
     __set_PRIMASK(primask);
@@ -607,9 +608,9 @@ static ow_err_t ow_start(ow_t *handle, uint32_t budget)
     if (ow_is_low(handle))
     {
         /* Shorted, or no pull up. ow_process() reports it too. */
-        err            = OW_ERR_BUS;
-        handle->result = err;
-        handle->step   = (uint8_t)OW_STEP_IDLE;
+        err                 = OW_ERR_BUS;
+        handle->priv.result = err;
+        handle->priv.step   = (uint8_t)OW_STEP_IDLE;
     }
     else
     {
@@ -619,8 +620,8 @@ static ow_err_t ow_start(ow_t *handle, uint32_t budget)
 
         __disable_irq();
 
-        handle->budget = budget;
-        handle->start  = HAL_GetTick();
+        handle->priv.budget = budget;
+        handle->priv.start  = HAL_GetTick();
         ow_reset(handle);
 
         __set_PRIMASK(primask);
@@ -647,21 +648,22 @@ static bool ow_running(ow_t *handle, bool waited, ow_err_t *result)
        thread may start one. */
     __disable_irq();
 
-    if ((handle->step > (uint8_t)OW_STEP_CLAIMED) && ((HAL_GetTick() - handle->start) > handle->budget))
+    if ((handle->priv.step > (uint8_t)OW_STEP_CLAIMED) &&
+        ((HAL_GetTick() - handle->priv.start) > handle->priv.budget))
     {
         /* The timer's interrupt never came, or stopped coming. */
         ow_end(handle, OW_ERR_TIMEOUT);
     }
 
-    if (handle->step == (uint8_t)OW_STEP_IDLE)
+    if (handle->priv.step == (uint8_t)OW_STEP_IDLE)
     {
         /* Asked again, or refused before it started. */
         running = false;
     }
-    else if ((handle->step == (uint8_t)OW_STEP_DONE) && (handle->waited == waited))
+    else if ((handle->priv.step == (uint8_t)OW_STEP_DONE) && (handle->priv.waited == waited))
     {
-        handle->step = (uint8_t)OW_STEP_IDLE;
-        running      = false;
+        handle->priv.step = (uint8_t)OW_STEP_IDLE;
+        running           = false;
     }
     else
     {
@@ -671,7 +673,7 @@ static bool ow_running(ow_t *handle, bool waited, ow_err_t *result)
 
     if (!running)
     {
-        *result = handle->result;
+        *result = handle->priv.result;
     }
 
     __set_PRIMASK(primask);
@@ -710,11 +712,11 @@ static void ow_end(ow_t *handle, ow_err_t result)
 {
     /* After a timeout the line may still be low, and an interrupt that never ran
        still wait to. The next job wants neither. */
-    handle->tx_port->BSRR = handle->tx_high;
-    __HAL_TIM_CLEAR_FLAG(handle->htim, TIM_FLAG_UPDATE);
+    handle->priv.tx_port->BSRR = handle->priv.tx_high;
+    __HAL_TIM_CLEAR_FLAG(handle->priv.htim, TIM_FLAG_UPDATE);
 
-    handle->result = result;
-    handle->step   = (uint8_t)OW_STEP_DONE;
+    handle->priv.result = result;
+    handle->priv.step   = (uint8_t)OW_STEP_DONE;
 }
 
 /*****************************************************************************************************/
@@ -729,8 +731,8 @@ static void ow_end(ow_t *handle, ow_err_t result)
  */
 static void ow_end_after_slot(ow_t *handle, ow_err_t result)
 {
-    handle->result = result;
-    handle->step   = (uint8_t)OW_STEP_END;
+    handle->priv.result = result;
+    handle->priv.step   = (uint8_t)OW_STEP_END;
 }
 
 /*****************************************************************************************************/
@@ -741,13 +743,13 @@ static void ow_end_after_slot(ow_t *handle, ow_err_t result)
  */
 static void ow_reset(ow_t *handle)
 {
-    handle->head_at = 0U;
-    handle->bit     = 0U;
-    handle->phase   = 0U;
+    handle->priv.head_at = 0U;
+    handle->priv.bit     = 0U;
+    handle->priv.phase   = 0U;
 
     /* Low first: an interrupt in between only makes the pulse longer. */
-    handle->step          = (uint8_t)OW_STEP_RELEASE;
-    handle->tx_port->BSRR = handle->tx_low;
+    handle->priv.step          = (uint8_t)OW_STEP_RELEASE;
+    handle->priv.tx_port->BSRR = handle->priv.tx_low;
     ow_arm(handle, OW_RESET_US);
 }
 
@@ -759,15 +761,15 @@ static void ow_reset(ow_t *handle)
  */
 static void ow_next_slot(ow_t *handle)
 {
-    if (handle->head_at < handle->head_len)
+    if (handle->priv.head_at < handle->priv.head_len)
     {
         ow_byte_slot(handle);
     }
-    else if (handle->roms != NULL)
+    else if (handle->priv.roms != NULL)
     {
         ow_search_slot(handle);
     }
-    else if ((handle->tx_left > 0U) || (handle->rx_left > 0U))
+    else if ((handle->priv.tx_left > 0U) || (handle->priv.rx_left > 0U))
     {
         ow_byte_slot(handle);
     }
@@ -787,31 +789,31 @@ static void ow_next_slot(ow_t *handle)
  */
 static void ow_byte_slot(ow_t *handle)
 {
-    bool head    = (handle->head_at < handle->head_len);
-    bool reading = (!head && (handle->tx_left == 0U));
+    bool head    = (handle->priv.head_at < handle->priv.head_len);
+    bool reading = (!head && (handle->priv.tx_left == 0U));
     bool one     = false;
     bool high    = false;
 
-    if (handle->bit == 0U)
+    if (handle->priv.bit == 0U)
     {
         /* To read is to send ones and see which of them a device pulls low. */
         if (head)
         {
-            handle->shift = handle->head[handle->head_at];
+            handle->priv.shift = handle->priv.head[handle->priv.head_at];
         }
         else
         {
-            handle->shift = reading ? 0xFFU : *handle->tx;
+            handle->priv.shift = reading ? 0xFFU : *handle->priv.tx;
         }
     }
 
-    one  = ((handle->shift & 1U) != 0U);
+    one  = ((handle->priv.shift & 1U) != 0U);
     high = ow_slot(handle, one);
 
     /* The bit sent leaves at the bottom, and what the line said comes in at the
        top: after eight, a byte read is in place. */
-    handle->shift = (uint8_t)((handle->shift >> 1U) | (high ? 0x80U : 0U));
-    handle->bit++;
+    handle->priv.shift = (uint8_t)((handle->priv.shift >> 1U) | (high ? 0x80U : 0U));
+    handle->priv.bit++;
 
     if (one && !high && !reading)
     {
@@ -819,24 +821,24 @@ static void ow_byte_slot(ow_t *handle)
            line, or it rises too slowly to be read. */
         ow_end_after_slot(handle, OW_ERR_BUS);
     }
-    else if (handle->bit == 8U)
+    else if (handle->priv.bit == 8U)
     {
-        handle->bit = 0U;
+        handle->priv.bit = 0U;
 
         if (head)
         {
-            handle->head_at++;
+            handle->priv.head_at++;
         }
         else if (reading)
         {
-            *handle->rx = handle->shift;
-            handle->rx++;
-            handle->rx_left--;
+            *handle->priv.rx = handle->priv.shift;
+            handle->priv.rx++;
+            handle->priv.rx_left--;
         }
         else
         {
-            handle->tx++;
-            handle->tx_left--;
+            handle->priv.tx++;
+            handle->priv.tx_left--;
         }
     }
     else
@@ -857,26 +859,26 @@ static void ow_byte_slot(ow_t *handle)
  */
 static void ow_search_slot(ow_t *handle)
 {
-    if (handle->bit == OW_ROM_BITS)
+    if (handle->priv.bit == OW_ROM_BITS)
     {
         ow_search_pass_end(handle);
     }
-    else if (handle->phase == 0U)
+    else if (handle->priv.phase == 0U)
     {
         /* A 1 comes through only when no device sends a 0. */
-        handle->shift = ow_slot(handle, true) ? 1U : 0U;
-        handle->phase = 1U;
+        handle->priv.shift = ow_slot(handle, true) ? 1U : 0U;
+        handle->priv.phase = 1U;
     }
-    else if (handle->phase == 1U)
+    else if (handle->priv.phase == 1U)
     {
-        ow_search_choose(handle, (handle->shift != 0U), ow_slot(handle, true));
-        handle->phase = 2U;
+        ow_search_choose(handle, (handle->priv.shift != 0U), ow_slot(handle, true));
+        handle->priv.phase = 2U;
     }
     else
     {
-        (void)ow_slot(handle, (handle->shift != 0U));
-        handle->phase = 0U;
-        handle->bit++;
+        (void)ow_slot(handle, (handle->priv.shift != 0U));
+        handle->priv.phase = 0U;
+        handle->priv.bit++;
     }
 }
 
@@ -890,9 +892,9 @@ static void ow_search_slot(ow_t *handle)
  */
 static void ow_search_choose(ow_t *handle, bool all_1, bool all_0)
 {
-    uint8_t *code = &handle->head[1U + (handle->bit / 8U)];
-    uint8_t mask  = (uint8_t)(1U << (handle->bit % 8U));
-    uint8_t place = handle->bit + 1U;
+    uint8_t *code = &handle->priv.head[1U + (handle->priv.bit / 8U)];
+    uint8_t mask  = (uint8_t)(1U << (handle->priv.bit % 8U));
+    uint8_t place = handle->priv.bit + 1U;
     bool    one   = all_1;
 
     if (all_1 && all_0)
@@ -901,17 +903,17 @@ static void ow_search_choose(ow_t *handle, bool all_1, bool all_0)
            pass came back for. */
         ow_end_after_slot(handle, OW_ERR_NO_DEVICE);
     }
-    else if ((handle->family != 0U) && (handle->bit < OW_FAMILY_BITS))
+    else if ((handle->priv.family != 0U) && (handle->priv.bit < OW_FAMILY_BITS))
     {
         /* The family is the first byte of the code, so the devices of every
            other one are sent away before the pass has really begun. */
-        one = ((handle->family & mask) != 0U);
+        one = ((handle->priv.family & mask) != 0U);
 
         if (one ? all_0 : all_1)
         {
             /* None of this family, which is an answer and not an error, unless
                this pass came back for one. */
-            ow_end_after_slot(handle, (handle->fork == 0U) ? OW_ERR_NONE : OW_ERR_NO_DEVICE);
+            ow_end_after_slot(handle, (handle->priv.fork == 0U) ? OW_ERR_NONE : OW_ERR_NO_DEVICE);
         }
     }
     else
@@ -921,21 +923,21 @@ static void ow_search_choose(ow_t *handle, bool all_1, bool all_0)
            head. There take the 1, since the last pass took the 0. Do so even if
            nobody is that way any more: the other way leads to devices found
            already. Beyond it is new ground, where the 0 comes first. */
-        if (place <= handle->fork)
+        if (place <= handle->priv.fork)
         {
-            one = (place == handle->fork) || ((*code & mask) != 0U);
+            one = (place == handle->priv.fork) || ((*code & mask) != 0U);
         }
 
         /* Every 0 taken at a fork leaves a 1 to come back for, the last one
            first. */
         if (!one && !all_0)
         {
-            handle->next_fork = place;
+            handle->priv.next_fork = place;
         }
     }
 
-    *code         = one ? (uint8_t)(*code | mask) : (uint8_t)(*code & (uint8_t)~mask);
-    handle->shift = one ? 1U : 0U;
+    *code              = one ? (uint8_t)(*code | mask) : (uint8_t)(*code & (uint8_t)~mask);
+    handle->priv.shift = one ? 1U : 0U;
 }
 
 /*****************************************************************************************************/
@@ -951,7 +953,7 @@ static void ow_search_pass_end(ow_t *handle)
         /* Shorted on the way. It read as zeros, and zeros pass the CRC. */
         ow_end(handle, OW_ERR_BUS);
     }
-    else if (ow_crc8(&handle->head[1], sizeof(ow_rom_t)) != 0U)
+    else if (ow_crc8(&handle->priv.head[1], sizeof(ow_rom_t)) != 0U)
     {
         /* A bit was read wrong, so the forks are wrong too, and going on could
            miss devices without a word. */
@@ -959,18 +961,18 @@ static void ow_search_pass_end(ow_t *handle)
     }
     else
     {
-        (void)memcpy(&handle->roms[*handle->found], &handle->head[1], sizeof(ow_rom_t));
-        (*handle->found)++;
+        (void)memcpy(&handle->priv.roms[*handle->priv.found], &handle->priv.head[1], sizeof(ow_rom_t));
+        (*handle->priv.found)++;
 
-        handle->fork      = handle->next_fork;
-        handle->next_fork = 0U;
+        handle->priv.fork      = handle->priv.next_fork;
+        handle->priv.next_fork = 0U;
 
-        if (handle->fork == 0U)
+        if (handle->priv.fork == 0U)
         {
             /* No fork left to come back for: that was the last device. */
             ow_end(handle, OW_ERR_NONE);
         }
-        else if (*handle->found == handle->max)
+        else if (*handle->priv.found == handle->priv.max)
         {
             ow_end(handle, OW_ERR_FULL);
         }
@@ -1000,13 +1002,13 @@ static bool ow_slot(ow_t *handle, bool one)
            a few us in the wrong place would turn this bit over. */
         uint32_t primask = __get_PRIMASK();
 
-        handle->step = (uint8_t)OW_STEP_SLOT;
+        handle->priv.step = (uint8_t)OW_STEP_SLOT;
         __disable_irq();
 
         ow_arm(handle, OW_SLOT_US);
-        handle->tx_port->BSRR = handle->tx_low;
+        handle->priv.tx_port->BSRR = handle->priv.tx_low;
         ow_until(handle, OW_LOW_US);
-        handle->tx_port->BSRR = handle->tx_high;
+        handle->priv.tx_port->BSRR = handle->priv.tx_high;
         ow_until(handle, OW_SAMPLE_US);
         high = !ow_is_low(handle);
 
@@ -1016,8 +1018,8 @@ static bool ow_slot(ow_t *handle, bool one)
     {
         /* Low first: an interrupt in between only makes the pulse longer, and
            it has 55 us to spare. */
-        handle->step          = (uint8_t)OW_STEP_WRITE_0;
-        handle->tx_port->BSRR = handle->tx_low;
+        handle->priv.step          = (uint8_t)OW_STEP_WRITE_0;
+        handle->priv.tx_port->BSRR = handle->priv.tx_low;
         ow_arm(handle, OW_WRITE_0_US);
     }
 
@@ -1035,9 +1037,9 @@ static void ow_arm(const ow_t *handle, uint32_t us)
 {
     /* Counted from now and not from the last interrupt, so one that came late
        takes nothing from this time. */
-    __HAL_TIM_SET_COUNTER(handle->htim, 0U);
-    __HAL_TIM_SET_AUTORELOAD(handle->htim, us - 1U);
-    __HAL_TIM_ENABLE(handle->htim);
+    __HAL_TIM_SET_COUNTER(handle->priv.htim, 0U);
+    __HAL_TIM_SET_AUTORELOAD(handle->priv.htim, us - 1U);
+    __HAL_TIM_ENABLE(handle->priv.htim);
 }
 
 /*****************************************************************************************************/
@@ -1051,8 +1053,8 @@ static void ow_until(const ow_t *handle, uint32_t us)
 {
     /* A timer set up too fast may run out between two looks. It stops at 0 then,
        and waiting for it with the interrupts off would never end. */
-    while ((__HAL_TIM_GET_COUNTER(handle->htim) < us) &&
-           ((handle->htim->Instance->CR1 & TIM_CR1_CEN) != 0U))
+    while ((__HAL_TIM_GET_COUNTER(handle->priv.htim) < us) &&
+           ((handle->priv.htim->Instance->CR1 & TIM_CR1_CEN) != 0U))
     {
         /* A few microseconds. */
     }
@@ -1067,5 +1069,5 @@ static void ow_until(const ow_t *handle, uint32_t us)
  */
 static bool ow_is_low(const ow_t *handle)
 {
-    return ((handle->rx_port->IDR & handle->rx_mask) == handle->rx_low);
+    return ((handle->priv.rx_port->IDR & handle->priv.rx_mask) == handle->priv.rx_low);
 }

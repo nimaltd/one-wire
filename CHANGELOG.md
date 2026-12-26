@@ -24,6 +24,7 @@ Written anew. The [README](README.md) lists every old call with its new one, und
   setting for the whole project.
 - The timer is connected with a line in `HAL_TIM_PeriodElapsedCallback()`. CubeMX's
   "Register Callback" and "a pair of .c/.h files per peripheral" are not needed.
+- Everything in an `ow_t` is the library's own, and is in its member `priv` now.
 - The licence is Apache 2.0. It was GPL or commercial.
 - **The `CMakeLists.txt` at the top is for your project only**, an INTERFACE
   target like the one libnima writes, so `add_subdirectory()` and one

@@ -104,14 +104,14 @@ void osal_pause(void)
 
 osal_err_t osal_mutex_create(osal_mutex_t *mutex)
 {
-    TEST_ASSERT_EQUAL_PTR(&ow.mutex, mutex);
+    TEST_ASSERT_EQUAL_PTR(&ow.priv.mutex, mutex);
 
     return create_answer;
 }
 
 osal_err_t osal_mutex_lock(osal_mutex_t *mutex, uint32_t timeout_ms)
 {
-    TEST_ASSERT_EQUAL_PTR(&ow.mutex, mutex);
+    TEST_ASSERT_EQUAL_PTR(&ow.priv.mutex, mutex);
     locks++;
     lock_timeout = timeout_ms;
 
@@ -125,7 +125,7 @@ osal_err_t osal_mutex_lock(osal_mutex_t *mutex, uint32_t timeout_ms)
 
 void osal_mutex_unlock(osal_mutex_t *mutex)
 {
-    TEST_ASSERT_EQUAL_PTR(&ow.mutex, mutex);
+    TEST_ASSERT_EQUAL_PTR(&ow.priv.mutex, mutex);
     locked--;
 }
 
@@ -697,9 +697,9 @@ static void test_search_after_a_damaged_one_starts_afresh(void)
     hook_slot      = 8U + (20U * 3U);
     bus.every_slot = damage_slot;
     (void)ow_search(&ow, 0U, roms, BUS_MAX_DEVICES, &found);
-    bus.every_slot = NULL;
-    bus.shorted    = false;
-    ow.next_fork   = 9U;
+    bus.every_slot    = NULL;
+    bus.shorted       = false;
+    ow.priv.next_fork = 9U;
 
     /* One device is left, and it is found once. */
     bus.device[1].gone = true;
@@ -971,8 +971,8 @@ static void test_a_timer_that_runs_too_fast_does_not_hang(void)
 
     /* With something that looks like an answer the slots run too, and those are
        the ones that wait with the interrupts off. */
-    ow.present = true;
-    ow.step    = 6U;
+    ow.priv.present = true;
+    ow.priv.step    = 6U;
     ow_irq(&ow);
     bus_run_ns(MS(1));
     (void)ow_process(&ow);
@@ -1014,7 +1014,7 @@ static void test_a_handle_that_is_not_set_up(void)
     /* ow_process() after a refused start says the same. */
     TEST_ASSERT_EQUAL(OW_ERR_INVALID, ow_xfer_nb(&ow, NULL, CONVERT, NULL, 0U, NULL, 0U));
     TEST_ASSERT_EQUAL(OW_ERR_INVALID, finish_job());
-    ow.result = OW_ERR_NONE;
+    ow.priv.result = OW_ERR_NONE;
     TEST_ASSERT_EQUAL(OW_ERR_INVALID, ow_search_nb(&ow, 0U, roms, BUS_MAX_DEVICES, &found));
     TEST_ASSERT_EQUAL(OW_ERR_INVALID, finish_job());
 }
@@ -1068,7 +1068,7 @@ static void test_process_reports_how_a_job_ended(void)
     /* One refused at once as well. */
     bus.shorted = true;
     bus_run_ns(US(1));
-    ow.result = OW_ERR_NONE;
+    ow.priv.result = OW_ERR_NONE;
     TEST_ASSERT_EQUAL(OW_ERR_BUS, ow_xfer_nb(&ow, NULL, CONVERT, NULL, 0U, NULL, 0U));
     TEST_ASSERT_EQUAL(OW_ERR_BUS, ow_process(&ow));
 }
